@@ -3,6 +3,7 @@ import numpy as np
 import os
 import subprocess
 import imageio_ffmpeg
+import math
 
 class LSBSteganogrphy:
     def __init__(self):
@@ -198,6 +199,125 @@ class LSBSteganogrphy:
         if os.path.exists(video_temp):
             os.remove(video_temp)
         return True
+    
+    def embed_random(self, video_in, video_out, message_bytes, type, is_enc, mode,ext="", fname="", a51_key="", stego_key="",r_bits=3, g_bits=3, b_bits=2):
+
+        if is_enc:
+            message_bytes = self.encrypt_a51(message_bytes, a51_key)
+
+        message_size = len(message_bytes)
+        header_bytes = self.create_header(type, is_enc, mode, message_size, ext, fname)
+
+        header_bits = np.unpackbits(np.frombuffer(header_bytes, dtype=np.uint8)).tolist()
+        message_bits = np.unpackbits(np.frombuffer(message_bytes, dtype=np.uint8)).tolist()
+
+        # Config (24 bits)
+        config_bytes = bytes([r_bits, g_bits, b_bits])
+        config_bits = np.unpackbits(np.frombuffer(config_bytes, dtype=np.uint8)).tolist()
+
+        # Open video
+        cap = cv2.VideoCapture(video_in)
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        width, height = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+        video_temp = "temp_stego_opencv.avi"
+        fourcc = cv2.VideoWriter_fourcc(*'FFV1')
+        out = cv2.VideoWriter(video_temp, fourcc, fps, (width, height))
+
+        # Masks
+        r_mask = 256 - (1 << r_bits)
+        g_mask = 256 - (1 << g_bits)
+        b_mask = 256 - (1 << b_bits)
+
+        frames = []
+        while cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
+            frames.append(frame)
+        cap.release()
+
+        flat_frames = np.concatenate([f.reshape(-1, 3) for f in frames])
+        total_pixels = len(flat_frames)
+
+        seed = sum(ord(c) for c in stego_key)
+        rng = np.random.default_rng(seed)
+        positions = rng.permutation(total_pixels)
+
+        for i in range(24):
+            flat_frames[i, 0] = (flat_frames[i, 0] & 254) | config_bits[i]
+
+        idx = 0
+        header_pixel_start = 24
+
+        i = header_pixel_start
+        while idx < len(header_bits):
+            chunk = header_bits[idx:idx+8]
+            if len(chunk) < 8:
+                chunk += [0]*(8-len(chunk))
+
+            r_chunk = chunk[0:r_bits]
+            g_chunk = chunk[r_bits:r_bits+g_bits]
+            b_chunk = chunk[r_bits+g_bits:8]
+
+            r_val = int("".join(map(str, r_chunk)), 2) if r_bits > 0 else 0
+            g_val = int("".join(map(str, g_chunk)), 2) if g_bits > 0 else 0
+            b_val = int("".join(map(str, b_chunk)), 2) if b_bits > 0 else 0
+
+            flat_frames[i, 2] = (flat_frames[i, 2] & r_mask) | r_val
+            flat_frames[i, 1] = (flat_frames[i, 1] & g_mask) | g_val
+            flat_frames[i, 0] = (flat_frames[i, 0] & b_mask) | b_val
+
+            idx += 8
+            i += 1
+
+        header_pixel_end = i  
+        positions = positions[positions >= header_pixel_end]
+
+        idx = 0
+        pos_idx = 0
+
+        while idx < len(message_bits) and pos_idx < len(positions):
+            i = positions[pos_idx]
+            pos_idx += 1
+
+            chunk = message_bits[idx:idx+8]
+            if len(chunk) < 8:
+                chunk += [0]*(8-len(chunk))
+
+            r_chunk = chunk[0:r_bits]
+            g_chunk = chunk[r_bits:r_bits+g_bits]
+            b_chunk = chunk[r_bits+g_bits:8]
+
+            r_val = int("".join(map(str, r_chunk)), 2) if r_bits > 0 else 0
+            g_val = int("".join(map(str, g_chunk)), 2) if g_bits > 0 else 0
+            b_val = int("".join(map(str, b_chunk)), 2) if b_bits > 0 else 0
+
+            flat_frames[i, 2] = (flat_frames[i, 2] & r_mask) | r_val
+            flat_frames[i, 1] = (flat_frames[i, 1] & g_mask) | g_val
+            flat_frames[i, 0] = (flat_frames[i, 0] & b_mask) | b_val
+
+            idx += 8
+
+        new_frames = []
+        start = 0
+        for frame in frames:
+            size = frame.shape[0] * frame.shape[1]
+            reshaped = flat_frames[start:start+size].reshape(frame.shape)
+            new_frames.append(reshaped.astype(np.uint8))
+            start += size
+
+        # Write video
+        for frame in new_frames:
+            out.write(frame)
+        out.release()
+
+        # Restore audio
+        self.restore_audio(video_in, video_temp, video_out)
+        if os.path.exists(video_temp):
+            os.remove(video_temp)
+
+        return True
 
     # Mengekstrak header
     def extract_header_info(self, video_in):
@@ -260,7 +380,10 @@ class LSBSteganogrphy:
             if not ret: 
                 break
             flat_frame = frame.reshape(-1, 3)
-            if header_info['mode'] == 'S':
+            if header_info['mode'] == 'R':
+                message, header = self.extract_random(video_in, stego_key)
+                return message
+            elif header_info['mode'] == 'S':
                 for i in range(len(flat_frame)):
                     # Skip 24 piksel pertama (prefix)
                     if len(config_bits) < 24:
@@ -277,9 +400,6 @@ class LSBSteganogrphy:
                         extracted_bits.extend([(g >> j) & 1 for j in range(g_bits - 1, -1, -1)])
                     if b_bits > 0: 
                         extracted_bits.extend([(b >> j) & 1 for j in range(b_bits - 1, -1, -1)])
-            elif header_info['mode'] == 'R':
-                # self.extract_random() 
-                pass
                 
             if len(extracted_bits) >= expected_total_bits:
                 break
@@ -304,17 +424,134 @@ class LSBSteganogrphy:
         """ TODO Implementasi Dekripsi Stream Cipher A5/1 """
         pass
 
-    def embed_random(self, ):
-        """ TODO Implementasi penyisipan pesan pada posisi piksel secara acak """
-        pass
+    def extract_random(self, video_in, stego_key):
+        seed = sum(ord(c) for c in stego_key)
+        rng = np.random.default_rng(seed)
 
-    def extract_random(self, ):
-        """ TODO Implementasi ekstraksi pesan pada posisi piksel secara acak """
-        pass
+        cap = cv2.VideoCapture(video_in)
+        frames = []
 
-    def calculate_psnr(self, ):
-        """ TODO: Hitung nilai PSNR """
-        pass
+        while cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
+            frames.append(frame)
+        cap.release()
+
+        flat_frames = np.concatenate([f.reshape(-1, 3) for f in frames])
+        total_pixels = len(flat_frames)
+
+        config_bits = [(flat_frames[i, 0] & 1) for i in range(24)]
+        config_bytes = np.packbits(config_bits)
+        r_bits, g_bits, b_bits = config_bytes.tolist()
+
+        r_mask = (1 << r_bits) - 1
+        g_mask = (1 << g_bits) - 1
+        b_mask = (1 << b_bits) - 1
+
+        header_bits_needed = self.HEADER_SIZE * 8
+        header_pixels_needed = math.ceil(header_bits_needed / 8)
+
+        header_bits = []
+        idx = 24
+
+        for i in range(idx, idx + header_pixels_needed):
+            pixel = flat_frames[i]
+
+            r_val = pixel[2] & r_mask
+            g_val = pixel[1] & g_mask
+            b_val = pixel[0] & b_mask
+
+            r_bin = format(r_val, f'0{r_bits}b') if r_bits > 0 else ""
+            g_bin = format(g_val, f'0{g_bits}b') if g_bits > 0 else ""
+            b_bin = format(b_val, f'0{b_bits}b') if b_bits > 0 else ""
+
+            chunk = r_bin + g_bin + b_bin
+            header_bits.extend([int(x) for x in chunk])
+
+        header_bits = header_bits[:header_bits_needed]
+
+        header_bytes = []
+        for i in range(0, len(header_bits), 8):
+            byte = header_bits[i:i+8]
+            header_bytes.append(int("".join(map(str, byte)), 2))
+
+        header_data = bytes(header_bytes)
+
+        result = self.parse_header(header_data)
+
+        header = result
+        message_size = header["size"]
+
+        positions = rng.permutation(total_pixels)
+
+        start_idx = 24 + header_pixels_needed
+        positions = positions[positions >= start_idx]
+
+        needed_bits = message_size * 8
+        bits = []
+
+        for pos in positions:
+            if len(bits) >= needed_bits:
+                break
+
+            pixel = flat_frames[pos]
+
+            r_val = pixel[2] & r_mask
+            g_val = pixel[1] & g_mask
+            b_val = pixel[0] & b_mask
+
+            r_bin = format(r_val, f'0{r_bits}b') if r_bits > 0 else ""
+            g_bin = format(g_val, f'0{g_bits}b') if g_bits > 0 else ""
+            b_bin = format(b_val, f'0{b_bits}b') if b_bits > 0 else ""
+
+            chunk = r_bin + g_bin + b_bin
+            bits.extend([int(x) for x in chunk])
+
+        byte_array = []
+        for i in range(0, len(bits), 8):
+            byte = bits[i:i+8]
+            if len(byte) < 8:
+                break
+            byte_array.append(int("".join(map(str, byte)), 2))
+
+        message_bytes = bytes(byte_array[:message_size])
+
+        return message_bytes, header
+
+    def calculate_psnr(self, original_video, stego_video):
+        cap1 = cv2.VideoCapture(original_video)
+        cap2 = cv2.VideoCapture(stego_video)
+
+        mse_total = 0
+        frame_count = 0
+
+        while True:
+            ret1, frame1 = cap1.read()
+            ret2, frame2 = cap2.read()
+
+            if not ret1 or not ret2:
+                break
+
+            diff = frame1.astype(np.float64) - frame2.astype(np.float64)
+            mse = np.mean(diff ** 2)
+
+            mse_total += mse
+            frame_count += 1
+
+        cap1.release()
+        cap2.release()
+
+        if frame_count == 0:
+            return 0
+
+        mse_avg = mse_total / frame_count
+
+        if mse_avg == 0:
+            return float('inf')
+
+        psnr = 10 * np.log10((255 ** 2) / mse_avg)
+        return psnr
 
     def plot_histogram(self, ):
         """ TODO: Visualisasi Histogram """

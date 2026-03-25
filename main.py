@@ -229,7 +229,7 @@ class StegoApp:
                 if mode == "S":
                     self.engine.embed_sequential(self.video_path, save_path, message_bytes, p_type, is_enc, mode, ext, fname, a51_key, stego_key, r_bits=r_bit, g_bits=g_bit, b_bits=b_bit)
                 elif mode == "R":
-                    return messagebox.showwarning("Peringatan", "Penyisipan acak belum diimplementasikan!")
+                    self.engine.embed_random(self.video_path, save_path, message_bytes, p_type, is_enc, mode, ext, fname, a51_key, stego_key, r_bits=r_bit, g_bits=g_bit, b_bits=b_bit)
                 messagebox.showinfo("Berhasil", f"Pesan berhasil disisipkan dengan LSB {r_bit}-{g_bit}-{b_bit}.")
                 self.reset_embed_inputs() 
             except Exception as e:
