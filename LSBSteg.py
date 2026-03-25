@@ -1,6 +1,8 @@
 import cv2
 import numpy as np
 import os
+import subprocess
+import imageio_ffmpeg
 
 class LSBSteganogrphy:
     def __init__(self):
@@ -88,6 +90,27 @@ class LSBSteganogrphy:
         cap.release()
         return max_bytes - self.HEADER_SIZE
     
+    # Mengembalikan audio ke video stego
+    def restore_audio(self, video_in, video_temp, video_out):
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        
+        command = [
+            ffmpeg_exe,
+            "-y",                     # Menimpa file output jika sudah ada
+            "-i", video_temp,         # Video stego openCV tanpa suara (input 0)
+            "-i", video_in,           # Video asli sebagai sumber audio (input 1)
+            "-c:v", "copy",           # Salin bit video 
+            "-c:a", "copy",           # Salin bit audio 
+            "-map", "0:v:0",          # Ambil stream video dari input 0
+            "-map", "1:a:0?",         # Ambil stream audio dari input 1, abaikan jika audio tidak ada
+            video_out         
+        ]
+        try:
+            subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except subprocess.CalledProcessError as e:
+            raise Exception(f"Gagal memproses audio: {e}")
+        
    # Menyisipkan pesan pada posisi piksel berurutan
     def embed_sequential(self, video_in, video_out, message_bytes, type, is_enc, mode, ext="", fname="", a51_key="", stego_key="", r_bits=3, g_bits=3, b_bits=2):
         if is_enc:
@@ -106,8 +129,9 @@ class LSBSteganogrphy:
         cap = cv2.VideoCapture(video_in)
         fps = cap.get(cv2.CAP_PROP_FPS)
         width, height = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        video_temp = "temp_stego_opencv.avi" # Pakai avi temp yang akan digabungkan dengan audio asli nanti
         fourcc = cv2.VideoWriter_fourcc(*'FFV1') # Pakai FFV1 karena loseless
-        out = cv2.VideoWriter(video_out, fourcc, fps, (width, height))
+        out = cv2.VideoWriter(video_temp, fourcc, fps, (width, height))
 
         # Masking dinamis sesuai konfigurasi LSB
         if r_bits > 0:
@@ -169,6 +193,10 @@ class LSBSteganogrphy:
             out.write(frame)
         cap.release()
         out.release()
+        # Restore audio dan hapus avi temp
+        self.restore_audio(video_in, video_temp, video_out)
+        if os.path.exists(video_temp):
+            os.remove(video_temp)
         return True
 
     # Mengekstrak header
