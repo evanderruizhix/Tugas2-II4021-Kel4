@@ -100,14 +100,25 @@ class A51():
             char.append(chr(int(''.join(map(str,byte)), 2)))
         return ''.join(char)
 
-    def encrypt(self, plaintext: str, key: int, frame: int) -> list[int]:
-        self.load_register(key, frame)
+    def encrypt(self, plaintext: str, key: int, base_frame: int) -> list[int]:
         plain_bits = self.to_binary(plaintext)
-        ks = self.keystream(len(plain_bits))
-        return [p ^ k for p, k in zip(plain_bits, ks)]
+        blocks     = [plain_bits[i:i+228]
+                    for i in range(0, len(plain_bits), 228)]
+        encrypted  = []
+        for i, block in enumerate(blocks):
+            frame = (base_frame + i) & ((1 << 22) - 1)
+            self.load_register(key, frame)
+            ks = self.keystream(len(block))
+            encrypted.extend([b ^ k for b, k in zip(block, ks)])
+        return encrypted
 
-    def decrypt(self, cipher_bits: list[int], key: int, frame: int) -> str:
-        self.load_register(key, frame)
-        ks = self.keystream(len(cipher_bits))
-        plain_bits = [c ^ k for c, k in zip(cipher_bits, ks)]
-        return self.to_text(plain_bits)
+    def decrypt(self, cipher_bits: list[int], key: int, base_frame: int) -> str:
+        blocks    = [cipher_bits[i:i+228]
+                    for i in range(0, len(cipher_bits), 228)]
+        decrypted = []
+        for i, block in enumerate(blocks):
+            frame = (base_frame + i) & ((1 << 22) - 1)
+            self.load_register(key, frame)
+            ks = self.keystream(len(block))
+            decrypted.extend([c ^ k for c, k in zip(block, ks)])
+        return self.to_text(decrypted)
