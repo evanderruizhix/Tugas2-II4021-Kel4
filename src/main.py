@@ -3,6 +3,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import os
 from LSBSteg import LSBSteganogrphy
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import threading
 
 class StegoApp:
     def __init__(self, root):
@@ -215,6 +216,27 @@ class StegoApp:
         else:
             self.lbl_vid_extract.config(text="-", fg="black")
 
+    # Progress window
+    def show_progress_window(self, title="Sedang Memproses", message="Menjalankan penyisipan/ekstraksi pesan..."):
+        loading_win = tk.Toplevel(self.root)
+        loading_win.title(title)
+        loading_win.transient(self.root)
+        loading_win.grab_set()
+        window_width = 300
+        window_height = 80
+        screen_width = loading_win.winfo_screenwidth()
+        screen_height = loading_win.winfo_screenheight()
+        x = int((screen_width/2) - (window_width/2))
+        y = int((screen_height/2) - (window_height/2))
+        loading_win.geometry(f"{window_width}x{window_height}+{x}+{y}")
+        lbl = tk.Label(loading_win, text=message)
+        lbl.pack(pady=10)
+        pb = ttk.Progressbar(loading_win, orient="horizontal", length=250, mode="indeterminate")
+        pb.pack(pady=5)
+        pb.start(15) 
+
+        return loading_win
+
     # Menampilkan MSE, PSNR, dan visualisasi histogram warna
     def show_metrics_window(self, cover_video, stego_video):
         mse_val, psnr_val = self.engine.calculate_metrics(cover_video, stego_video)
@@ -279,19 +301,26 @@ class StegoApp:
         # Proses penyisipan  
         save_path = filedialog.asksaveasfilename(defaultextension=".avi", filetypes=[("AVI Video", "*.avi")])
         if save_path:
-            self.root.config(cursor="watch"); self.root.update() 
-            try:
-                if mode == "S":
-                    self.engine.embed_sequential(self.video_path, save_path, message_bytes, p_type, is_enc, mode, ext, fname, a51_key, r_bits=r_bit, g_bits=g_bit, b_bits=b_bit)
-                elif mode == "R":
-                    self.engine.embed_random(self.video_path, save_path, message_bytes, p_type, is_enc, mode, ext, fname, a51_key, stego_key, r_bits=r_bit, g_bits=g_bit, b_bits=b_bit)
-                messagebox.showinfo("Berhasil", f"Pesan berhasil disisipkan dengan LSB {r_bit}-{g_bit}-{b_bit}.")
-                self.show_metrics_window(self.video_path, save_path)
-                self.reset_embed_inputs() 
-            except Exception as e:
-                messagebox.showerror("Error saat Penyisipan", str(e))
-            finally:
-                self.root.config(cursor="") 
+            loading_win = self.show_progress_window("Menyisipkan Pesan", "Menjalankan proses penyisipan...")
+        # Membuat proses penyisipan sebagai background task untuk threading
+            def background_task():
+                try:
+                    if mode == "S":
+                        self.engine.embed_sequential(self.video_path, save_path, message_bytes, p_type, is_enc, mode, ext, fname, a51_key, r_bits=r_bit, g_bits=g_bit, b_bits=b_bit)
+                    elif mode == "R":
+                        self.engine.embed_random(self.video_path, save_path, message_bytes, p_type, is_enc, mode, ext, fname, a51_key, stego_key, r_bits=r_bit, g_bits=g_bit, b_bits=b_bit)                    
+                    def on_success():
+                        messagebox.showinfo("Berhasil", f"Pesan berhasil disisipkan dengan LSB {r_bit}-{g_bit}-{b_bit}.")
+                        self.show_metrics_window(self.video_path, save_path)
+                        self.reset_embed_inputs() 
+                        loading_win.destroy() 
+                    self.root.after(0, on_success)
+                except Exception as e:
+                    def on_error():
+                        messagebox.showerror("Error saat Penyisipan", str(e))
+                        loading_win.destroy() 
+                    self.root.after(0, on_error)
+            threading.Thread(target=background_task, daemon=True).start() # menjalankan threading
 
     # Mengekstrak pesan
     def do_extract(self):
@@ -314,33 +343,45 @@ class StegoApp:
             elif stego_key.strip() == "":
                 messagebox.showwarning("Peringatan", "Mohon masukkan Stego Key!")
                 return
-        self.root.config(cursor="watch"); self.root.update()
 
-        # Proses ekstraksi
-        try:
-            message_bytes = self.engine.extract_message(vid_in, info, a51_key_input, stego_key)
-            if info['type'] == 'T':
-                top = tk.Toplevel(self.root)
-                top.title("Pesan Rahasia")
-                txt = tk.Text(top)
-                txt.pack(expand=True, fill='both')
-                txt.insert(tk.END, message_bytes.decode('utf-8', errors='ignore'))
-                self.reset_extract_inputs()
-            elif info['type'] == 'F':
-                ext_clean = info['ext'].strip() 
-                default_name = f"{info['fname']}{ext_clean}"
-                save_path = filedialog.asksaveasfilename(
-                    initialfile=default_name,
-                    defaultextension=ext_clean,
-                    filetypes=[(f"{ext_clean.upper()} File", f"*{ext_clean}"), ("All Files", "*.*")]
-                )
-                if save_path:
-                    with open(save_path, 'wb') as f: f.write(message_bytes)
-                    messagebox.showinfo("Berhasil", "File berhasil diekstrak!")
-                    self.reset_extract_inputs()
-        except Exception as e:
-            messagebox.showerror("Ekstraksi Error", str(e))
-        self.root.config(cursor="")
+        # Menanyakan nama dan lokasi penyimpanan file
+        save_path = None
+        if info['type'] == 'F':
+            ext_clean = info['ext'].strip() 
+            default_name = f"{info['fname']}{ext_clean}"
+            save_path = filedialog.asksaveasfilename(
+                initialfile=default_name,
+                defaultextension=ext_clean,
+                filetypes=[(f"{ext_clean.upper()} File", f"*{ext_clean}"), ("All Files", "*.*")]
+            )
+            if not save_path:
+                return 
+
+        loading_win = self.show_progress_window("Mengekstrak Pesan", "Menjalankan proses ekstraksi...")
+        # Membuat proses ekstraksi sebagai background task untuk threading
+        def background_task():
+            try:
+                message_bytes = self.engine.extract_message(vid_in, info, a51_key_input, stego_key)
+                def on_success():
+                    if info['type'] == 'T':
+                        top = tk.Toplevel(self.root)
+                        top.title("Pesan Rahasia")
+                        txt = tk.Text(top)
+                        txt.pack(expand=True, fill='both')
+                        txt.insert(tk.END, message_bytes.decode('utf-8', errors='ignore'))
+                        self.reset_extract_inputs()
+                    elif info['type'] == 'F':
+                        with open(save_path, 'wb') as f: f.write(message_bytes)
+                        messagebox.showinfo("Berhasil", "File berhasil diekstrak!")
+                        self.reset_extract_inputs()
+                    loading_win.destroy() 
+                self.root.after(0, on_success)
+            except Exception as e:
+                def on_error():
+                    messagebox.showerror("Ekstraksi Error", str(e))
+                    loading_win.destroy()
+                self.root.after(0, on_error)
+        threading.Thread(target=background_task, daemon=True).start() # menjalankan threading
 
 if __name__ == "__main__":
     root = tk.Tk()
