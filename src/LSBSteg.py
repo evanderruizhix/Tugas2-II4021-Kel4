@@ -17,7 +17,7 @@ class LSBSteganogrphy:
         # 8 byte penandan extension pesan rahasia (jika file)
         # 255 byte nama file pesan rahasia
         self.HEADER_SIZE = 271 
-        self.SIGNATURE = b"STG"
+        self.SIGNATURE = b"BRE"
     
     # Membuat header
     def create_header(self, type, is_enc, mode, size, ext="", fname=""):
@@ -485,7 +485,6 @@ class LSBSteganogrphy:
 
         header_data = bytes(header_bytes)
         if a51_key != "":
-            # Aman karena header ada di posisi bit ke-0, keystream A5/1 sejajar.
             header_data = self.decrypt_a51(header_data, a51_key)
         result = self.parse_header(header_data)
         if result is None:
