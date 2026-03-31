@@ -8,7 +8,7 @@ Dibuah sebuah program yang dapat melakukan Steganography (Penyisipan pesan dalam
 
 ## Anggota Kelompok
 
-**Kelompok 6 Kelas K-02 :**
+**Kelompok 4 :**
 
 | NIM          | Nama                       |
 | ---          | ---                        |
