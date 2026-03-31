@@ -93,18 +93,21 @@ class StegoApp:
         # Penyisipan
         tk.Button(frame_embed, text="Sisipkan Pesan!", bg="lightblue", font=("Arial", 10, "bold"), command=self.do_embed).pack(pady=10)
 
-        # Ekstraksi
+
+        # Input video stego
         tk.Label(frame_extract, text="Pilih Video Stego untuk Ekstraksi:").pack(pady=(15, 5))
         tk.Button(frame_extract, text="Pilih Video Stego (AVI)", command=self.load_video_extract).pack(pady=5)
         self.lbl_vid_extract = tk.Label(frame_extract, text="-")
         self.lbl_vid_extract.pack(pady=5)
-        tk.Button(frame_extract, text="Ekstrak Pesan!", bg="lightgreen", font=("Arial", 10, "bold"), command=self.do_extract).pack(pady=15)
 
         # Dekripsi A5/1
         self.var_dec = tk.BooleanVar()
         tk.Checkbutton(frame_extract, text="Dekripsi A5/1", variable=self.var_dec, command=self.toggle_ext_a51_key).pack(anchor="w")
         self.entry_ext_a51 = tk.Entry(frame_extract, state=tk.DISABLED, validate="key", validatecommand=validkl)
         self.entry_ext_a51.pack(anchor="w", padx=20, pady=(0, 5))
+
+        # Ekstraksi
+        tk.Button(frame_extract, text="Ekstrak Pesan!", bg="lightgreen", font=("Arial", 10, "bold"), command=self.do_extract).pack(pady=15)
 
     # Toggle untuk mode lanjut LSB (penggunaan bit 5-8)
     def toggle_advanced_lsb(self):
